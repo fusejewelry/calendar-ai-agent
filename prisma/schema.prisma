@@ -1,0 +1,245 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum HouseholdRole {
+  admin
+  member
+}
+
+enum SourceProvider {
+  gmail
+  whatsapp
+  sms
+}
+
+enum RawMessageStatus {
+  pending
+  extracted
+  failed
+  ignored
+}
+
+enum CandidateStatus {
+  pending
+  approved
+  rejected
+  inserted
+  duplicate
+}
+
+enum ApprovalThreadStatus {
+  open
+  completed
+  expired
+}
+
+enum AuditAction {
+  source_synced
+  message_stored
+  extraction_requested
+  extraction_rejected
+  candidate_created
+  candidate_merged
+  digest_sent
+  command_received
+  candidate_approved
+  candidate_rejected
+  candidate_edited
+  calendar_inserted
+  calendar_insert_failed
+}
+
+model User {
+  id                 String              @id @default(uuid()) @db.Uuid
+  displayName        String              @map("display_name")
+  normalizedName     String              @map("normalized_name")
+  email              String?             @unique
+  phoneE164          String?             @unique @map("phone_e164")
+  timezone           String              @default("America/Chicago")
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+  householdMembers   HouseholdMember[]
+  sourceAccounts     SourceAccount[]
+  rawMessages        RawMessage[]
+  eventCandidates    EventCandidate[]    @relation("CandidateOwner")
+  approvalCommands   AuditLog[]          @relation("AuditActor")
+
+  @@map("users")
+}
+
+model Household {
+  id                 String              @id @default(uuid()) @db.Uuid
+  name               String
+  timezone           String              @default("America/Chicago")
+  sharedCalendarId   String?             @map("shared_calendar_id")
+  sharedCalendarName String              @default("Peenaz/Aasim Calendar") @map("shared_calendar_name")
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+  members            HouseholdMember[]
+  sourceAccounts     SourceAccount[]
+  rawMessages        RawMessage[]
+  eventCandidates    EventCandidate[]
+  approvalThreads    ApprovalThread[]
+  auditLogs          AuditLog[]
+
+  @@map("households")
+}
+
+model HouseholdMember {
+  id          String        @id @default(uuid()) @db.Uuid
+  householdId String        @map("household_id") @db.Uuid
+  userId      String        @map("user_id") @db.Uuid
+  role        HouseholdRole @default(member)
+  createdAt   DateTime      @default(now()) @map("created_at")
+  household   Household     @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([householdId, userId])
+  @@map("household_members")
+}
+
+model SourceAccount {
+  id                    String         @id @default(uuid()) @db.Uuid
+  householdId           String         @map("household_id") @db.Uuid
+  userId                String         @map("user_id") @db.Uuid
+  provider              SourceProvider
+  externalAccountId     String         @map("external_account_id")
+  email                 String?
+  phoneE164             String?        @map("phone_e164")
+  encryptedAccessToken  Bytes?         @map("encrypted_access_token")
+  encryptedRefreshToken Bytes?         @map("encrypted_refresh_token")
+  tokenExpiresAt        DateTime?      @map("token_expires_at")
+  scopes                String[]
+  syncCursor            String?        @map("sync_cursor")
+  lastSyncedAt          DateTime?      @map("last_synced_at")
+  createdAt             DateTime       @default(now()) @map("created_at")
+  updatedAt             DateTime       @updatedAt @map("updated_at")
+  household             Household      @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  user                  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rawMessages           RawMessage[]
+
+  @@unique([provider, externalAccountId])
+  @@index([householdId, provider])
+  @@map("source_accounts")
+}
+
+model RawMessage {
+  id                String             @id @default(uuid()) @db.Uuid
+  householdId       String             @map("household_id") @db.Uuid
+  sourceAccountId   String             @map("source_account_id") @db.Uuid
+  userId            String             @map("user_id") @db.Uuid
+  provider          SourceProvider
+  providerMessageId String             @map("provider_message_id")
+  threadId          String?            @map("thread_id")
+  sender            String?
+  recipients        String[]
+  subject           String?
+  snippet           String?
+  bodyText          String?            @map("body_text")
+  receivedAt        DateTime           @map("received_at")
+  payloadHash       String             @map("payload_hash")
+  status            RawMessageStatus   @default(pending)
+  metadata          Json               @default("{}")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  household         Household          @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  sourceAccount     SourceAccount      @relation(fields: [sourceAccountId], references: [id], onDelete: Cascade)
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  candidateSources  CandidateSource[]
+
+  @@unique([provider, providerMessageId])
+  @@index([householdId, receivedAt])
+  @@map("raw_messages")
+}
+
+model EventCandidate {
+  id                     String             @id @default(uuid()) @db.Uuid
+  householdId            String             @map("household_id") @db.Uuid
+  ownerUserId            String?            @map("owner_user_id") @db.Uuid
+  title                  String
+  description            String?
+  startAt                DateTime?          @map("start_at")
+  endAt                  DateTime?          @map("end_at")
+  timezone               String             @default("America/Chicago")
+  location               String?
+  attendees              Json               @default("[]")
+  calendarId             String?            @map("calendar_id")
+  confidence             Decimal            @db.Decimal(4, 3)
+  requiresConfirmation   Boolean            @default(true) @map("requires_confirmation")
+  evidence               Json
+  extractionPayload      Json               @map("extraction_payload")
+  normalizedTitle        String             @map("normalized_title")
+  normalizedDate         String?            @map("normalized_date")
+  dedupeKey              String?            @map("dedupe_key")
+  duplicateOfCandidateId String?            @map("duplicate_of_candidate_id") @db.Uuid
+  status                 CandidateStatus    @default(pending)
+  approvedByUserId       String?            @map("approved_by_user_id") @db.Uuid
+  approvedAt             DateTime?          @map("approved_at")
+  calendarEventId        String?            @map("calendar_event_id")
+  insertedAt             DateTime?          @map("inserted_at")
+  createdAt              DateTime           @default(now()) @map("created_at")
+  updatedAt              DateTime           @updatedAt @map("updated_at")
+  household              Household          @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  owner                  User?              @relation("CandidateOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  duplicateOf            EventCandidate?    @relation("CandidateDuplicates", fields: [duplicateOfCandidateId], references: [id], onDelete: SetNull)
+  duplicates             EventCandidate[]   @relation("CandidateDuplicates")
+  sources                CandidateSource[]
+  approvalThreads        ApprovalThread[]
+
+  @@index([householdId, status])
+  @@index([dedupeKey])
+  @@map("event_candidates")
+}
+
+model CandidateSource {
+  id          String         @id @default(uuid()) @db.Uuid
+  candidateId String         @map("candidate_id") @db.Uuid
+  rawMessageId String        @map("raw_message_id") @db.Uuid
+  evidenceText String        @map("evidence_text")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  candidate   EventCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  rawMessage  RawMessage     @relation(fields: [rawMessageId], references: [id], onDelete: Cascade)
+
+  @@unique([candidateId, rawMessageId])
+  @@map("candidate_sources")
+}
+
+model ApprovalThread {
+  id             String               @id @default(uuid()) @db.Uuid
+  householdId    String               @map("household_id") @db.Uuid
+  candidateId    String?              @map("candidate_id") @db.Uuid
+  channel        SourceProvider       @default(whatsapp)
+  externalThreadId String?            @map("external_thread_id")
+  digestDate     DateTime             @map("digest_date")
+  digestIndexMap Json                 @default("{}") @map("digest_index_map")
+  status         ApprovalThreadStatus @default(open)
+  sentAt         DateTime?            @map("sent_at")
+  completedAt    DateTime?            @map("completed_at")
+  createdAt      DateTime             @default(now()) @map("created_at")
+  household      Household            @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  candidate      EventCandidate?      @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  @@index([householdId, digestDate])
+  @@map("approval_threads")
+}
+
+model AuditLog {
+  id          String      @id @default(uuid()) @db.Uuid
+  householdId String      @map("household_id") @db.Uuid
+  actorUserId String?     @map("actor_user_id") @db.Uuid
+  action      AuditAction
+  entityType  String      @map("entity_type")
+  entityId    String?     @map("entity_id")
+  metadata    Json        @default("{}")
+  createdAt   DateTime    @default(now()) @map("created_at")
+  household   Household   @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  actor       User?       @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([householdId, createdAt])
+  @@map("audit_log")
+}

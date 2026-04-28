@@ -2,6 +2,8 @@
 
 AI-assisted household calendar agent for Aasim and Peenaz. The MVP scans authorized Gmail messages, extracts likely calendar events, sends a WhatsApp confirmation digest, and inserts only approved events into the shared Google Calendar named `Peenaz/Aasim Calendar`.
 
+This is a standalone product repository. It is intentionally separate from Brain Agent.
+
 ## MVP Safety Rules
 
 - No candidate event is inserted without explicit approval.
